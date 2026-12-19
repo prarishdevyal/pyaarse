@@ -1,4 +1,4 @@
-name: Test (and deploy to Vercel)
+name: Test (and deploy to Cloudflare)
 
 on:
   push:
@@ -6,16 +6,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: vercel-production
+  group: cloudflare-production
   cancel-in-progress: false
 
 permissions:
   contents: read
-
-env:
-  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-  VERCEL_CLI: vercel@64.7.0
 
 jobs:
   test:
@@ -30,34 +25,28 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  # CLI deploy, only for a repo that sets the variable VERCEL_DEPLOY=true. Repos whose Vercel
-  # project is connected through Vercel's GitHub integration deploy on push and skip this.
+  # Builds from a clean checkout (no local env file, so nothing secret is bundled) and publishes the Worker.
+  # Needs the repository secret CLOUDFLARE_API_TOKEN: a token that can deploy only the pyaarse Worker
+  # (Cloudflare → Workers & Pages → pyaarse → Settings → Builds → "API token for external CI/CD").
+  # Database migrations are not run here; run them by hand before pushing code that needs one.
   deploy:
     needs: test
-    if: vars.VERCEL_DEPLOY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 2bb0c2857dbad96504ecd5f149459382
     steps:
+      - name: Check secret
+        run: '[ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::Repository secret CLOUDFLARE_API_TOKEN is not set (Settings → Secrets and variables → Actions)"; exit 1; }'
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - name: Check secrets
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          for s in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            [ -n "${!s}" ] || { echo "::error::Repository secret $s is not set (Settings → Secrets and variables → Actions)"; exit 1; }
-          done
-      - run: npm install --global ${{ env.VERCEL_CLI }}
-      # Builds on Vercel (where Sensitive env vars like DATABASE_URL are readable) and streams the
-      # build log here. The vercel-build script runs database migrations, then next build.
-      - name: Build and deploy on Vercel
-        id: deploy
-        run: |
-          set -o pipefail
-          vercel deploy --prod --logs --yes --token=${{ secrets.VERCEL_TOKEN }} 2>&1 | tee deploy.log
+      - run: npm ci
+      - run: npx opennextjs-cloudflare build
+      - run: npx wrangler deploy
 
   e2e:
     needs: deploy

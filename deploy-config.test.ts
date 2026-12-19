@@ -30,13 +30,15 @@ describe("deployment config", () => {
     expect(read("./.vercelignore")).toMatch(/^\.env\.\*$/m);
   });
 
-  it("deploys through Vercel's Git integration, or the CLI job where a repo opts in", () => {
+  it("deploys to Cloudflare from a clean GitHub checkout, only after the tests pass", () => {
     const workflow = read("./.github/workflows/deploy.yml");
-    expect(JSON.parse(read("./vercel.json")).git).toBeUndefined();
-    expect(workflow).toMatch(/if: vars\.VERCEL_DEPLOY == 'true'/);
+    expect(workflow).toMatch(/branches: \[main\]/);
     expect(workflow).toMatch(/deploy:\s*\n\s*needs: test/);
     expect(workflow).toMatch(/run: npm test/);
-    expect(workflow).not.toMatch(/vercel@latest/);
+    expect(workflow).toMatch(/CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+    expect(workflow).toMatch(/run: npx opennextjs-cloudflare build\s*\n\s*- run: npx wrangler deploy/);
+    // A deploy from this machine would bundle the local .env; the workflow never writes one.
+    expect(workflow).not.toMatch(/\.env/);
     expect(read("./.gitignore")).toMatch(/^\.vercel$/m);
   });
 
